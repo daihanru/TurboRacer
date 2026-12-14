@@ -9,12 +9,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.random.Random
 
 class DrivingGameEngine(
     initialBestScore: Int = 0,
-    private val onHapticEvent: (GameHapticEvent) -> Unit = {},
+    initialWeatherPreference: WeatherPreference = WeatherPreference.AUTO,
+    private val onGameEvent: (GameHapticEvent) -> Unit = {},
     private val onBestScoreChanged: (Int) -> Unit = {}
 ) {
     val laneCount: Int = 4
@@ -35,13 +37,25 @@ class DrivingGameEngine(
         private set
     var nearMissCount by mutableIntStateOf(0)
         private set
+    var policeEvadedCount by mutableIntStateOf(0)
+        private set
     var speedKmh by mutableIntStateOf(90)
         private set
     var hasShield by mutableStateOf(false)
         private set
     var nitroSecondsLeft by mutableFloatStateOf(0f)
         private set
+    var magnetSecondsLeft by mutableFloatStateOf(0f)
+        private set
+    var policeAlertRemaining by mutableFloatStateOf(0f)
+        private set
+    var weatherBannerText by mutableStateOf<String?>(null)
+        private set
     var selectedSkinIndex by mutableIntStateOf(0)
+        private set
+    var weatherPreference by mutableStateOf(initialWeatherPreference)
+        private set
+    var activeWeather by mutableStateOf(resolveInitialWeather(initialWeatherPreference))
         private set
 
     // Bumped once per frame to drive Canvas redraw without unnecessary HUD churn
@@ -69,23 +83,31 @@ class DrivingGameEngine(
         private set
     var nitroPulsePhase: Float = 0f
         private set
+    var lightningFlashAlpha: Float = 0f
+        private set
 
     val trafficCars = mutableListOf<TrafficCar>()
     val pickups = mutableListOf<PickupItem>()
     val roadsideProps = mutableListOf<RoadsideProp>()
     val particles = mutableListOf<SparkParticle>()
+    val rainDrops = mutableListOf<RainDrop>()
 
     private var nextEntityId: Long = 1L
     private var distanceScoreAccumulator: Float = 0f
     private var bonusScore: Int = 0
     private var trafficSpawnTimer: Float = 0.6f
     private var pickupSpawnTimer: Float = 1.4f
+    private var policeSpawnTimer: Float = 11.5f
     private var propSpawnTimer: Float = 0f
+    private var weatherCycleTimer: Float = 24f
+    private var weatherBannerTimer: Float = 0f
+    private var lightningTimer: Float = 7f
     private var lastOpenLane: Int = 1
     private var timeSinceLastLaneChange: Float = 99f
 
     init {
         seedInitialRoadsideProps()
+        seedRainDrops()
     }
 
     val currentSkin: PlayerCarSkin
@@ -96,6 +118,12 @@ class DrivingGameEngine(
             selectedSkinIndex = index
             frameTick++
         }
+    }
+
+    fun selectWeatherPreference(pref: WeatherPreference) {
+        weatherPreference = pref
+        activeWeather = resolveInitialWeather(pref)
+        frameTick++
     }
 
     fun startNewGame() {
@@ -114,18 +142,29 @@ class DrivingGameEngine(
         score = 0
         coins = 0
         nearMissCount = 0
+        policeEvadedCount = 0
         isNewRecord = false
         hasShield = false
         nitroSecondsLeft = 0f
+        magnetSecondsLeft = 0f
+        policeAlertRemaining = 0f
+        weatherBannerText = null
+        weatherBannerTimer = 0f
         screenShakeRemaining = 0f
         invulnerableRemaining = 0f
+        lightningFlashAlpha = 0f
         trafficSpawnTimer = 0.5f
-        pickupSpawnTimer = 1.2f
+        pickupSpawnTimer = 1.1f
+        policeSpawnTimer = 11.0f
+        weatherCycleTimer = 24f
+        lightningTimer = 7f
         lastOpenLane = 1
         timeSinceLastLaneChange = 99f
         speedKmh = 90
+        activeWeather = resolveInitialWeather(weatherPreference)
 
         seedInitialRoadsideProps()
+        seedRainDrops()
         status = GameStatus.PLAYING
         frameTick++
     }
@@ -151,30 +190,66 @@ class DrivingGameEngine(
         floatingFeedbacks = emptyList()
         hasShield = false
         nitroSecondsLeft = 0f
+        magnetSecondsLeft = 0f
+        policeAlertRemaining = 0f
+        weatherBannerText = null
         screenShakeRemaining = 0f
         invulnerableRemaining = 0f
+        lightningFlashAlpha = 0f
         targetLane = 1
         playerLanePos = 1f
         playerTiltDeg = 0f
+        activeWeather = resolveInitialWeather(weatherPreference)
         status = GameStatus.READY
         frameTick++
     }
 
     fun moveLeft() {
         if (status != GameStatus.PLAYING) return
-        if (targetLane > 0) {
-            targetLane--
-            timeSinceLastLaneChange = 0f
-            onHapticEvent(GameHapticEvent.LANE_CHANGE)
-        }
+        setTargetLane(targetLane - 1)
     }
 
     fun moveRight() {
         if (status != GameStatus.PLAYING) return
-        if (targetLane < laneCount - 1) {
-            targetLane++
+        setTargetLane(targetLane + 1)
+    }
+
+    /**
+     * Maps filtered accelerometer X (positive = tilted left, negative = tilted right)
+     * to 4 lanes with hysteresis so holding a tilt angle never causes jitter.
+     */
+    fun updateTiltInput(filteredTiltX: Float) {
+        if (status != GameStatus.PLAYING) return
+        val hysteresis = 0.38f
+        val leftOuter = 2.15f
+        val center = 0.0f
+        val rightOuter = -2.15f
+
+        val nextLane = when (targetLane) {
+            0 -> if (filteredTiltX < leftOuter - hysteresis) 1 else 0
+            1 -> when {
+                filteredTiltX > leftOuter + hysteresis -> 0
+                filteredTiltX < center - hysteresis -> 2
+                else -> 1
+            }
+            2 -> when {
+                filteredTiltX > center + hysteresis -> 1
+                filteredTiltX < rightOuter - hysteresis -> 3
+                else -> 2
+            }
+            else -> if (filteredTiltX > rightOuter + hysteresis) 2 else 3
+        }
+        if (nextLane != targetLane) {
+            setTargetLane(nextLane)
+        }
+    }
+
+    private fun setTargetLane(lane: Int) {
+        val clamped = lane.coerceIn(0, laneCount - 1)
+        if (clamped != targetLane) {
+            targetLane = clamped
             timeSinceLastLaneChange = 0f
-            onHapticEvent(GameHapticEvent.LANE_CHANGE)
+            onGameEvent(GameHapticEvent.LANE_CHANGE)
         }
     }
 
@@ -182,18 +257,20 @@ class DrivingGameEngine(
         val dt = rawDt.coerceIn(0f, 0.05f)
 
         if (status == GameStatus.READY) {
-            // Gentle idle road scroll on title screen
+            // Gentle idle road scroll & weather preview on title screen
+            elapsedSeconds += dt
             roadScrollOffset = (roadScrollOffset + dt * 0.45f) % 1f
             updateRoadsideProps(dt, roadSpeed = 0.45f)
+            updateWeatherEffects(dt)
             frameTick++
             return
         }
 
         if (status == GameStatus.GAME_OVER) {
-            // Keep crash particles and screen shake animating smoothly
             if (screenShakeRemaining > 0f) {
                 screenShakeRemaining = (screenShakeRemaining - dt).coerceAtLeast(0f)
             }
+            updateWeatherEffects(dt)
             updateParticles(dt)
             updateFloatingFeedbacks(dt)
             frameTick++
@@ -215,6 +292,38 @@ class DrivingGameEngine(
         if (nitroSecondsLeft > 0f) {
             nitroSecondsLeft = (nitroSecondsLeft - dt).coerceAtLeast(0f)
         }
+        if (magnetSecondsLeft > 0f) {
+            magnetSecondsLeft = (magnetSecondsLeft - dt).coerceAtLeast(0f)
+        }
+        if (policeAlertRemaining > 0f) {
+            policeAlertRemaining = (policeAlertRemaining - dt).coerceAtLeast(0f)
+        }
+        if (weatherBannerTimer > 0f) {
+            weatherBannerTimer = (weatherBannerTimer - dt).coerceAtLeast(0f)
+            if (weatherBannerTimer == 0f) {
+                weatherBannerText = null
+            }
+        }
+
+        // Dynamic weather cycling when AUTO is selected
+        if (weatherPreference == WeatherPreference.AUTO) {
+            weatherCycleTimer -= dt
+            if (weatherCycleTimer <= 0f) {
+                weatherCycleTimer = 24f
+                activeWeather = when (activeWeather) {
+                    WeatherMode.DAY -> WeatherMode.NIGHT
+                    WeatherMode.NIGHT -> WeatherMode.RAIN
+                    WeatherMode.RAIN -> WeatherMode.DAY
+                }
+                weatherBannerText = when (activeWeather) {
+                    WeatherMode.DAY -> "☀ 天气放晴"
+                    WeatherMode.NIGHT -> "🌙 进入黑夜模式"
+                    WeatherMode.RAIN -> "🌧 暴雨来袭"
+                }
+                weatherBannerTimer = 2.8f
+            }
+        }
+        updateWeatherEffects(dt)
 
         val isNitroActive = nitroSecondsLeft > 0f
 
@@ -252,12 +361,22 @@ class DrivingGameEngine(
         // Spawn & update roadside scenery
         updateRoadsideProps(dt, effectiveRoadSpeed)
 
+        // Police chase spawner
+        policeSpawnTimer -= dt
+        if (policeSpawnTimer <= 0f) {
+            if (trySpawnPoliceInterceptor()) {
+                policeSpawnTimer = Random.nextFloat() * 6f + 14f
+            } else {
+                policeSpawnTimer = 1.5f
+            }
+        }
+
         // Spawn & update traffic
         trafficSpawnTimer -= dt
         if (trafficSpawnTimer <= 0f) {
             spawnTrafficWave()
             val minInterval = (0.48f).coerceAtLeast(1.12f - elapsedSeconds * 0.011f)
-            val maxInterval = (minInterval + 0.25f)
+            val maxInterval = minInterval + 0.25f
             val interval = Random.nextFloat() * (maxInterval - minInterval) + minInterval
             trafficSpawnTimer = if (isNitroActive) interval * 0.72f else interval
         }
@@ -267,7 +386,7 @@ class DrivingGameEngine(
         pickupSpawnTimer -= dt
         if (pickupSpawnTimer <= 0f) {
             spawnPickup()
-            pickupSpawnTimer = Random.nextFloat() * 1.1f + 0.9f
+            pickupSpawnTimer = Random.nextFloat() * 1.05f + 0.85f
         }
         updatePickups(dt, effectiveRoadSpeed)
 
@@ -276,6 +395,48 @@ class DrivingGameEngine(
         updateFloatingFeedbacks(dt)
 
         frameTick++
+    }
+
+    private fun resolveInitialWeather(pref: WeatherPreference): WeatherMode = when (pref) {
+        WeatherPreference.AUTO, WeatherPreference.DAY -> WeatherMode.DAY
+        WeatherPreference.NIGHT -> WeatherMode.NIGHT
+        WeatherPreference.RAIN -> WeatherMode.RAIN
+    }
+
+    private fun seedRainDrops() {
+        rainDrops.clear()
+        repeat(46) {
+            rainDrops.add(
+                RainDrop(
+                    x = Random.nextFloat(),
+                    y = Random.nextFloat(),
+                    length = Random.nextFloat() * 0.035f + 0.028f,
+                    speed = Random.nextFloat() * 0.65f + 1.55f
+                )
+            )
+        }
+    }
+
+    private fun updateWeatherEffects(dt: Float) {
+        if (lightningFlashAlpha > 0f) {
+            lightningFlashAlpha = (lightningFlashAlpha - dt * 2.4f).coerceAtLeast(0f)
+        }
+        if (activeWeather != WeatherMode.RAIN) return
+
+        for (drop in rainDrops) {
+            drop.y += drop.speed * dt
+            drop.x -= drop.speed * 0.14f * dt
+            if (drop.y > 1.05f || drop.x < -0.05f) {
+                drop.y = -Random.nextFloat() * 0.15f
+                drop.x = Random.nextFloat() * 1.15f
+            }
+        }
+
+        lightningTimer -= dt
+        if (lightningTimer <= 0f) {
+            lightningFlashAlpha = 0.28f
+            lightningTimer = Random.nextFloat() * 8f + 6.5f
+        }
     }
 
     private fun seedInitialRoadsideProps() {
@@ -307,8 +468,8 @@ class DrivingGameEngine(
     private fun randomPropKind(): PropKind {
         val roll = Random.nextFloat()
         return when {
-            roll < 0.52f -> PropKind.TREE
-            roll < 0.78f -> PropKind.LAMP
+            roll < 0.46f -> PropKind.TREE
+            roll < 0.80f -> PropKind.LAMP
             else -> PropKind.BUSH
         }
     }
@@ -346,13 +507,35 @@ class DrivingGameEngine(
         }
     }
 
+    private fun trySpawnPoliceInterceptor(): Boolean {
+        // Avoid overlapping active police interceptors
+        if (trafficCars.any { it.type == TrafficType.POLICE }) return false
+
+        val clearLanes = (0 until laneCount).filter { lane ->
+            isLaneClearNearTop(lane, minClearanceY = 0.34f)
+        }
+        if (clearLanes.size < 2) return false
+
+        // Prefer spawning near the player's current lane for exciting pursuit
+        val chosenLane = clearLanes.minByOrNull { abs(it - targetLane) } ?: clearLanes.random()
+        trafficCars.add(
+            TrafficCar(
+                id = nextEntityId++,
+                lane = chosenLane,
+                y = -0.18f,
+                type = TrafficType.POLICE
+            )
+        )
+        policeAlertRemaining = 2.6f
+        onGameEvent(GameHapticEvent.POLICE_SIREN)
+        return true
+    }
+
     private fun spawnTrafficWave() {
-        // Choose a guaranteed open lane reachable from previous open lane
         val candidateOpenLanes = (0 until laneCount).filter { abs(it - lastOpenLane) <= 2 }
         val guaranteedOpenLane = candidateOpenLanes.random()
         lastOpenLane = guaranteedOpenLane
 
-        // Determine how many cars to spawn based on elapsed time
         val maxCarsInWave = when {
             elapsedSeconds < 8f -> 1
             elapsedSeconds < 22f -> 2
@@ -363,8 +546,8 @@ class DrivingGameEngine(
         } else {
             val roll = Random.nextFloat()
             when {
-                maxCarsInWave >= 3 && roll < 0.28f -> 3
-                roll < 0.72f -> 2
+                maxCarsInWave >= 3 && roll < 0.26f -> 3
+                roll < 0.70f -> 2
                 else -> 1
             }
         }
@@ -401,7 +584,9 @@ class DrivingGameEngine(
     }
 
     private fun isLaneClearNearTop(lane: Int, minClearanceY: Float): Boolean {
-        return trafficCars.none { car -> car.lane == lane && car.y < minClearanceY }
+        return trafficCars.none { car ->
+            (car.lane == lane || car.targetLane == lane) && car.y < minClearanceY
+        }
     }
 
     private fun spawnPickup() {
@@ -414,15 +599,17 @@ class DrivingGameEngine(
         val lane = safeLanes.random()
         val roll = Random.nextFloat()
         when {
-            !hasShield && roll < 0.13f -> {
+            !hasShield && roll < 0.12f -> {
                 pickups.add(PickupItem(nextEntityId++, lane, -0.08f, PickupType.SHIELD))
             }
-            nitroSecondsLeft <= 0f && roll < 0.24f -> {
+            nitroSecondsLeft <= 0f && roll < 0.22f -> {
                 pickups.add(PickupItem(nextEntityId++, lane, -0.08f, PickupType.NITRO))
             }
+            magnetSecondsLeft <= 0f && roll < 0.33f -> {
+                pickups.add(PickupItem(nextEntityId++, lane, -0.08f, PickupType.MAGNET))
+            }
             else -> {
-                // Spawn a satisfying mini-line of 1 to 3 coins
-                val coinCount = if (Random.nextFloat() < 0.55f) 3 else 1
+                val coinCount = if (Random.nextFloat() < 0.58f) 3 else 1
                 for (i in 0 until coinCount) {
                     pickups.add(
                         PickupItem(
@@ -448,9 +635,24 @@ class DrivingGameEngine(
             val carSpeed = effectiveRoadSpeed * car.type.relativeSpeedMultiplier
             car.y += carSpeed * dt
 
+            // Police interceptor telegraphed lane-weave logic
+            if (car.type == TrafficType.POLICE) {
+                updatePoliceBehavior(car, dt)
+            }
+
+            // Smooth horizontal interpolation for lane-switching vehicles
+            val horizDiff = car.targetLane - car.lanePos
+            if (abs(horizDiff) > 0.005f) {
+                car.lanePos += horizDiff * (7.5f * dt).coerceAtMost(1f)
+            } else {
+                car.lanePos = car.targetLane.toFloat()
+            }
+
             // Keep same-lane traffic from overlapping each other
             val carAhead = trafficCars.firstOrNull { other ->
-                other.id != car.id && other.lane == car.lane && other.y > car.y
+                other.id != car.id &&
+                    abs(other.lanePos - car.lanePos) < 0.65f &&
+                    other.y > car.y
             }
             if (carAhead != null) {
                 val minGap = (car.type.heightNormalized + carAhead.type.heightNormalized) * 0.5f + 0.06f
@@ -465,18 +667,17 @@ class DrivingGameEngine(
             }
 
             // Forgiving AABB collision in lane-space & normalized screen-height
-            val laneDistance = abs(car.lane - playerLanePos)
+            val laneDistance = abs(car.lanePos - playerLanePos)
             val combinedHalfWidthLanes = (playerWidthFactor + car.type.widthFactor) * 0.37f
             val combinedHalfHeight = (playerHeightNormalized + car.type.heightNormalized) * 0.41f
             val verticalDistance = abs(car.y - playerY)
 
             if (laneDistance < combinedHalfWidthLanes && verticalDistance < combinedHalfHeight) {
                 if (isNitroActive) {
-                    // Nitro smashes right through traffic for bonus points!
                     bonusScore += 100
-                    spawnBurstParticles(car.lane.toFloat(), car.y, Color(0xFF00E5FF), count = 14)
-                    addFloatingFeedback("+100 氮气撞飞!", car.lane.toFloat(), car.y, Color(0xFF40C4FF))
-                    onHapticEvent(GameHapticEvent.NEAR_MISS)
+                    spawnBurstParticles(car.lanePos, car.y, Color(0xFF00E5FF), count = 14)
+                    addFloatingFeedback("+100 氮气撞飞!", car.lanePos, car.y, Color(0xFF40C4FF))
+                    onGameEvent(GameHapticEvent.NEAR_MISS)
                     iter.remove()
                     continue
                 } else if (invulnerableRemaining > 0f) {
@@ -487,7 +688,7 @@ class DrivingGameEngine(
                     screenShakeRemaining = 0.24f
                     spawnBurstParticles(playerLanePos, playerY, Color(0xFF26C6DA), count = 18)
                     addFloatingFeedback("护盾抵挡!", playerLanePos, playerY - 0.08f, Color(0xFF80DEEA))
-                    onHapticEvent(GameHapticEvent.SHIELD_BREAK)
+                    onGameEvent(GameHapticEvent.SHIELD_BREAK)
                     iter.remove()
                     continue
                 } else {
@@ -496,54 +697,115 @@ class DrivingGameEngine(
                 }
             }
 
-            // Near Miss reward: passing closely in an adjacent lane
-            if (!car.nearMissAwarded && car.y > playerY + 0.03f) {
+            // Reward safely passing a Police Interceptor
+            if (car.type == TrafficType.POLICE && !car.policeEvadedAwarded && car.y > playerY + 0.06f) {
+                car.policeEvadedAwarded = true
+                policeEvadedCount++
+                bonusScore += 120
+                addFloatingFeedback("+120 甩开警车!", playerLanePos, playerY - 0.09f, Color(0xFF82B1FF))
+                onGameEvent(GameHapticEvent.NEAR_MISS)
+            } else if (!car.nearMissAwarded && car.y > playerY + 0.03f) {
                 car.nearMissAwarded = true
                 val adjacent = laneDistance in 0.65f..1.25f
                 if (adjacent && (timeSinceLastLaneChange < 0.85f || speedKmh >= 135)) {
                     nearMissCount++
                     bonusScore += 50
                     addFloatingFeedback("+50 极限超车!", playerLanePos, playerY - 0.09f, Color(0xFFFFD54F))
-                    onHapticEvent(GameHapticEvent.NEAR_MISS)
+                    onGameEvent(GameHapticEvent.NEAR_MISS)
                 }
             }
         }
     }
 
+    private fun updatePoliceBehavior(car: TrafficCar, dt: Float) {
+        if (car.pendingSwitchLane != null) {
+            car.switchWarningTimer -= dt
+            if (car.switchWarningTimer <= 0f) {
+                val dest = car.pendingSwitchLane!!
+                car.pendingSwitchLane = null
+                car.targetLane = dest
+                car.lane = dest
+                car.hasSwitchedLane = true
+            }
+            return
+        }
+
+        // Telegraph one fair lane-change toward the player while still high enough to react
+        if (!car.hasSwitchedLane && car.y in 0.14f..0.38f && car.lane != targetLane) {
+            val stepDir = sign((targetLane - car.lane).toFloat()).toInt()
+            val candidateLane = (car.lane + stepDir).coerceIn(0, laneCount - 1)
+            val laneClear = trafficCars.none { other ->
+                other.id != car.id &&
+                    (other.lane == candidateLane || other.targetLane == candidateLane) &&
+                    abs(other.y - car.y) < 0.25f
+            }
+            // Ensure at least one lane in this horizontal band remains open
+            val occupiedLanesInBand = trafficCars
+                .filter { other -> other.id != car.id && abs(other.y - car.y) < 0.24f }
+                .map { it.targetLane }
+                .toMutableSet()
+            occupiedLanesInBand.add(candidateLane)
+
+            if (laneClear && occupiedLanesInBand.size < laneCount) {
+                car.pendingSwitchLane = candidateLane
+                car.switchWarningTimer = 0.55f
+            }
+        }
+    }
+
     private fun updatePickups(dt: Float, effectiveRoadSpeed: Float) {
+        val isMagnetActive = magnetSecondsLeft > 0f
         val iter = pickups.iterator()
         while (iter.hasNext()) {
             val item = iter.next()
             item.y += effectiveRoadSpeed * 0.82f * dt
+
+            // Magnet smoothly pulls coins across all lanes directly to the player's car
+            if (isMagnetActive && item.type == PickupType.COIN) {
+                val dy = playerY - item.y
+                if (abs(dy) < 0.44f) {
+                    val pullRate = (11f * dt).coerceAtMost(1f)
+                    item.lanePos += (playerLanePos - item.lanePos) * pullRate
+                    item.y += dy * (pullRate * 0.72f)
+                }
+            }
+
             if (item.y > 1.15f) {
                 iter.remove()
                 continue
             }
 
-            val laneDist = abs(item.lane - playerLanePos)
+            val laneDist = abs(item.lanePos - playerLanePos)
             val yDist = abs(item.y - playerY)
-            if (laneDist < 0.52f && yDist < 0.08f) {
+            if (laneDist < 0.54f && yDist < 0.085f) {
                 when (item.type) {
                     PickupType.COIN -> {
                         coins++
                         bonusScore += 20
-                        spawnBurstParticles(item.lane.toFloat(), item.y, Color(0xFFFFD54F), count = 7)
-                        addFloatingFeedback("+20", item.lane.toFloat(), item.y - 0.04f, Color(0xFFFFE082))
-                        onHapticEvent(GameHapticEvent.COIN)
+                        spawnBurstParticles(item.lanePos, item.y, Color(0xFFFFD54F), count = 7)
+                        addFloatingFeedback("+20", item.lanePos, item.y - 0.04f, Color(0xFFFFE082))
+                        onGameEvent(GameHapticEvent.COIN)
                     }
                     PickupType.SHIELD -> {
                         hasShield = true
                         bonusScore += 30
-                        spawnBurstParticles(item.lane.toFloat(), item.y, Color(0xFF26C6DA), count = 12)
+                        spawnBurstParticles(item.lanePos, item.y, Color(0xFF26C6DA), count = 12)
                         addFloatingFeedback("护盾激活!", playerLanePos, playerY - 0.08f, Color(0xFF80DEEA))
-                        onHapticEvent(GameHapticEvent.POWERUP)
+                        onGameEvent(GameHapticEvent.POWERUP)
                     }
                     PickupType.NITRO -> {
                         nitroSecondsLeft = 3.6f
                         bonusScore += 40
-                        spawnBurstParticles(item.lane.toFloat(), item.y, Color(0xFFFF7043), count = 14)
+                        spawnBurstParticles(item.lanePos, item.y, Color(0xFFFF7043), count = 14)
                         addFloatingFeedback("氮气加速!", playerLanePos, playerY - 0.08f, Color(0xFFFFAB40))
-                        onHapticEvent(GameHapticEvent.POWERUP)
+                        onGameEvent(GameHapticEvent.POWERUP)
+                    }
+                    PickupType.MAGNET -> {
+                        magnetSecondsLeft = 6.5f
+                        bonusScore += 30
+                        spawnBurstParticles(item.lanePos, item.y, Color(0xFFE040FB), count = 14)
+                        addFloatingFeedback("金币磁铁!", playerLanePos, playerY - 0.08f, Color(0xFFEA80FC))
+                        onGameEvent(GameHapticEvent.POWERUP)
                     }
                 }
                 iter.remove()
@@ -556,7 +818,7 @@ class DrivingGameEngine(
         screenShakeRemaining = 0.35f
         spawnBurstParticles(playerLanePos, playerY, Color(0xFFFF5252), count = 24)
         spawnBurstParticles(playerLanePos, playerY, Color(0xFFFFD740), count = 14)
-        onHapticEvent(GameHapticEvent.CRASH)
+        onGameEvent(GameHapticEvent.CRASH)
         if (score >= bestScore && score > 0) {
             bestScore = score
             onBestScoreChanged(bestScore)

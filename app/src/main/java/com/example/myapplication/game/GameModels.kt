@@ -9,6 +9,19 @@ enum class GameStatus {
     GAME_OVER
 }
 
+enum class WeatherMode(val label: String) {
+    DAY("晴天"),
+    NIGHT("黑夜"),
+    RAIN("暴雨")
+}
+
+enum class WeatherPreference(val label: String) {
+    AUTO("动态天气"),
+    DAY("晴天"),
+    NIGHT("黑夜"),
+    RAIN("暴雨")
+}
+
 enum class TrafficType(
     val bodyColor: Color,
     val accentColor: Color,
@@ -43,13 +56,21 @@ enum class TrafficType(
         heightNormalized = 0.155f,
         widthFactor = 0.64f,
         relativeSpeedMultiplier = 0.72f
+    ),
+    POLICE(
+        bodyColor = Color(0xFF1A1F2B),
+        accentColor = Color(0xFFF5F7FA),
+        heightNormalized = 0.114f,
+        widthFactor = 0.58f,
+        relativeSpeedMultiplier = 0.54f
     )
 }
 
 enum class PickupType {
     COIN,
     SHIELD,
-    NITRO
+    NITRO,
+    MAGNET
 }
 
 enum class PropKind {
@@ -64,7 +85,8 @@ enum class GameHapticEvent {
     NEAR_MISS,
     POWERUP,
     SHIELD_BREAK,
-    CRASH
+    CRASH,
+    POLICE_SIREN
 }
 
 data class PlayerCarSkin(
@@ -103,10 +125,16 @@ val PlayerCarSkins = listOf(
 
 class TrafficCar(
     val id: Long,
-    val lane: Int,
+    var lane: Int,
     var y: Float,
     val type: TrafficType,
-    var nearMissAwarded: Boolean = false
+    var nearMissAwarded: Boolean = false,
+    var lanePos: Float = lane.toFloat(),
+    var targetLane: Int = lane,
+    var pendingSwitchLane: Int? = null,
+    var switchWarningTimer: Float = 0f,
+    var hasSwitchedLane: Boolean = false,
+    var policeEvadedAwarded: Boolean = false
 )
 
 class PickupItem(
@@ -114,7 +142,7 @@ class PickupItem(
     val lane: Int,
     var y: Float,
     val type: PickupType,
-    var collected: Boolean = false
+    var lanePos: Float = lane.toFloat()
 )
 
 class RoadsideProp(
@@ -123,6 +151,13 @@ class RoadsideProp(
     var y: Float,
     val kind: PropKind,
     val offsetRatio: Float
+)
+
+class RainDrop(
+    var x: Float,
+    var y: Float,
+    val length: Float,
+    val speed: Float
 )
 
 class SparkParticle(
