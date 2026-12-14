@@ -9,17 +9,17 @@ enum class GameStatus {
     GAME_OVER
 }
 
-enum class WeatherMode(val label: String) {
-    DAY("晴天"),
-    NIGHT("黑夜"),
-    RAIN("暴雨")
+enum class WeatherMode {
+    DAY,
+    NIGHT,
+    RAIN
 }
 
-enum class WeatherPreference(val label: String) {
-    AUTO("动态天气"),
-    DAY("晴天"),
-    NIGHT("黑夜"),
-    RAIN("暴雨")
+enum class WeatherPreference {
+    AUTO,
+    DAY,
+    NIGHT,
+    RAIN
 }
 
 enum class TrafficType(
@@ -173,7 +173,7 @@ class SparkParticle(
 
 data class FloatingFeedback(
     val id: Long,
-    val text: String,
+    val kind: FeedbackKind,
     val lanePos: Float,
     val yNormalized: Float,
     val color: Color,

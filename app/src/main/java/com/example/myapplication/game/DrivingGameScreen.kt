@@ -71,6 +71,7 @@ private const val KEY_BEST_SCORE = "best_score"
 private const val KEY_SOUND_ENABLED = "sound_enabled"
 private const val KEY_TILT_ENABLED = "tilt_enabled"
 private const val KEY_WEATHER_PREF = "weather_pref"
+private const val KEY_LANGUAGE = "game_language"
 
 @Composable
 fun DrivingGameScreen(
@@ -94,6 +95,11 @@ fun DrivingGameScreen(
     }
     var tiltEnabled by remember {
         mutableStateOf(hasAccelerometer && prefs.getBoolean(KEY_TILT_ENABLED, false))
+    }
+    var language by remember {
+        val saved = prefs.getString(KEY_LANGUAGE, null)
+        val initial = GameLanguage.entries.firstOrNull { it.name == saved } ?: defaultGameLanguage()
+        mutableStateOf(initial)
     }
 
     val initialWeatherPref = remember {
@@ -223,9 +229,15 @@ fun DrivingGameScreen(
 
     DrivingGameContent(
         engine = engine,
+        language = language,
         soundEnabled = soundEnabled,
         tiltEnabled = tiltEnabled,
         hasAccelerometer = hasAccelerometer,
+        onToggleLanguage = {
+            val next = language.toggled()
+            language = next
+            prefs.edit().putString(KEY_LANGUAGE, next.name).apply()
+        },
         onToggleSound = {
             soundEnabled = !soundEnabled
             soundManager.setEnabled(soundEnabled)
@@ -248,14 +260,17 @@ fun DrivingGameScreen(
 @Composable
 internal fun DrivingGameContent(
     engine: DrivingGameEngine,
+    language: GameLanguage,
     soundEnabled: Boolean,
     tiltEnabled: Boolean,
     hasAccelerometer: Boolean,
+    onToggleLanguage: () -> Unit,
     onToggleSound: () -> Unit,
     onToggleTilt: () -> Unit,
     onSelectWeather: (WeatherPreference) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = remember(language) { stringsFor(language) }
     val density = LocalDensity.current
     val swipeThresholdPx = with(density) { 36.dp.toPx() }
 
@@ -309,12 +324,12 @@ internal fun DrivingGameContent(
             }
         }
 
-        // Crisp floating score & event popups
+        // Crisp floating score & event popups (dynamically localized)
         engine.floatingFeedbacks.forEach { fb ->
             val xPx = roadGeo.laneCenterX(fb.lanePos)
             val yPx = fb.yNormalized * heightPx
             Text(
-                text = fb.text,
+                text = strings.feedbackText(fb.kind),
                 color = fb.color,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -333,7 +348,14 @@ internal fun DrivingGameContent(
 
         // Top HUD during Playing / Paused
         if (engine.status == GameStatus.PLAYING || engine.status == GameStatus.PAUSED) {
+            val weatherBannerText = when (engine.weatherBannerMode) {
+                WeatherMode.DAY -> strings.weatherBannerDay
+                WeatherMode.NIGHT -> strings.weatherBannerNight
+                WeatherMode.RAIN -> strings.weatherBannerRain
+                null -> null
+            }
             GameHudOverlay(
+                strings = strings,
                 score = engine.score,
                 bestScore = engine.bestScore,
                 coins = engine.coins,
@@ -342,7 +364,7 @@ internal fun DrivingGameContent(
                 nitroSecondsLeft = engine.nitroSecondsLeft,
                 magnetSecondsLeft = engine.magnetSecondsLeft,
                 policeAlertRemaining = engine.policeAlertRemaining,
-                weatherBannerText = engine.weatherBannerText,
+                weatherBannerText = weatherBannerText,
                 soundEnabled = soundEnabled,
                 onToggleSound = onToggleSound,
                 onPauseClick = { engine.togglePause() },
@@ -366,7 +388,7 @@ internal fun DrivingGameContent(
                         .padding(bottom = 26.dp)
                         .alpha(hintAlpha)
                 ) {
-                    HintChip("📱 左右倾斜手机换道（也支持点击/滑动）")
+                    HintChip(strings.hintTiltBottom)
                 }
             } else {
                 Row(
@@ -378,8 +400,8 @@ internal fun DrivingGameContent(
                         .alpha(hintAlpha),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    HintChip("◀ 点左侧向左")
-                    HintChip("点右侧向右 ▶")
+                    HintChip(strings.hintTapLeft)
+                    HintChip(strings.hintTapRight)
                 }
             }
         }
@@ -387,12 +409,14 @@ internal fun DrivingGameContent(
         // Overlays for Ready / Paused / Game Over
         when (engine.status) {
             GameStatus.READY -> StartMenuOverlay(
+                strings = strings,
                 bestScore = engine.bestScore,
                 selectedSkinIndex = engine.selectedSkinIndex,
                 weatherPreference = engine.weatherPreference,
                 soundEnabled = soundEnabled,
                 tiltEnabled = tiltEnabled,
                 hasAccelerometer = hasAccelerometer,
+                onToggleLanguage = onToggleLanguage,
                 onSelectSkin = { engine.selectSkin(it) },
                 onSelectWeather = onSelectWeather,
                 onToggleSound = onToggleSound,
@@ -400,9 +424,11 @@ internal fun DrivingGameContent(
                 onStartClick = { engine.startNewGame() }
             )
             GameStatus.PAUSED -> PauseOverlay(
+                strings = strings,
                 soundEnabled = soundEnabled,
                 tiltEnabled = tiltEnabled,
                 hasAccelerometer = hasAccelerometer,
+                onToggleLanguage = onToggleLanguage,
                 onToggleSound = onToggleSound,
                 onToggleTilt = onToggleTilt,
                 onResume = { engine.resumeGame() },
@@ -410,6 +436,7 @@ internal fun DrivingGameContent(
                 onMenu = { engine.returnToMenu() }
             )
             GameStatus.GAME_OVER -> GameOverOverlay(
+                strings = strings,
                 score = engine.score,
                 bestScore = engine.bestScore,
                 isNewRecord = engine.isNewRecord,
@@ -442,6 +469,7 @@ private fun HintChip(text: String) {
 
 @Composable
 private fun GameHudOverlay(
+    strings: GameStrings,
     score: Int,
     bestScore: Int,
     coins: Int,
@@ -475,7 +503,7 @@ private fun GameHudOverlay(
                         lineHeight = 25.sp
                     )
                     Text(
-                        text = "最高 $bestScore",
+                        text = strings.bestShort(bestScore),
                         color = Color(0xFFB0BEC5),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
@@ -511,7 +539,6 @@ private fun GameHudOverlay(
                     }
                 }
 
-                // Quick mute toggle
                 Surface(
                     color = Color(0xBD111827),
                     shape = CircleShape,
@@ -561,7 +588,7 @@ private fun GameHudOverlay(
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Text(
-                            text = "🛡 护盾",
+                            text = strings.shieldHud,
                             color = Color(0xFFE0F7FA),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -580,7 +607,7 @@ private fun GameHudOverlay(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = "⚡ 氮气",
+                                text = strings.nitroHud,
                                 color = Color(0xFFFFE082),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -608,7 +635,7 @@ private fun GameHudOverlay(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = "🧲 磁铁",
+                                text = strings.magnetHud,
                                 color = Color(0xFFF3E5F5),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -638,7 +665,7 @@ private fun GameHudOverlay(
                     modifier = Modifier.border(1.5.dp, Color(0xFF448AFF), RoundedCornerShape(18.dp))
                 ) {
                     Text(
-                        text = "🚨 警车拦截！注意变道避让",
+                        text = strings.policeAlert,
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -668,12 +695,14 @@ private fun GameHudOverlay(
 
 @Composable
 private fun StartMenuOverlay(
+    strings: GameStrings,
     bestScore: Int,
     selectedSkinIndex: Int,
     weatherPreference: WeatherPreference,
     soundEnabled: Boolean,
     tiltEnabled: Boolean,
     hasAccelerometer: Boolean,
+    onToggleLanguage: () -> Unit,
     onSelectSkin: (Int) -> Unit,
     onSelectWeather: (WeatherPreference) -> Unit,
     onToggleSound: () -> Unit,
@@ -686,7 +715,7 @@ private fun StartMenuOverlay(
             .background(Color(0x5A000000))
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 152.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 148.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -696,9 +725,30 @@ private fun StartMenuOverlay(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Top language switcher aligned cleanly to the right
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        color = Color(0xFF1F2937),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onToggleLanguage)
+                    ) {
+                        Text(
+                            text = strings.languageToggle,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "TURBO RACER",
                     color = Color.White,
@@ -708,9 +758,10 @@ private fun StartMenuOverlay(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "极速赛车 · 警车拦截 · 磁铁护盾 · 动态天气",
+                    text = strings.subtitle,
                     color = Color(0xFFB0BEC5),
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
                 )
 
                 if (bestScore > 0) {
@@ -720,7 +771,7 @@ private fun StartMenuOverlay(
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(
-                            text = "🏆 历史最高分：$bestScore",
+                            text = strings.bestScoreBanner(bestScore),
                             color = Color(0xFFFFD54F),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -731,11 +782,12 @@ private fun StartMenuOverlay(
 
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PlayerCarSkins.forEachIndexed { index, skin ->
                         val selected = index == selectedSkinIndex
+                        val skinLabel = strings.skinNames.getOrElse(index) { skin.name }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -756,16 +808,16 @@ private fun StartMenuOverlay(
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = skin.name,
+                                text = skinLabel,
                                 color = if (selected) Color.White else Color(0xFF90A4AE),
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 // Weather selector chips
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -782,7 +834,7 @@ private fun StartMenuOverlay(
                                 .clickable { onSelectWeather(pref) }
                         ) {
                             Text(
-                                text = pref.label,
+                                text = strings.weatherPrefLabel(pref),
                                 color = if (selected) Color.White else Color(0xFFB0BEC5),
                                 fontSize = 11.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -800,7 +852,7 @@ private fun StartMenuOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SettingTogglePill(
-                        label = if (soundEnabled) "🔊 音效：开" else "🔇 音效：关",
+                        label = if (soundEnabled) strings.soundOn else strings.soundOff,
                         active = soundEnabled,
                         enabled = true,
                         onClick = onToggleSound,
@@ -808,9 +860,9 @@ private fun StartMenuOverlay(
                     )
                     SettingTogglePill(
                         label = when {
-                            !hasAccelerometer -> "📱 重力：不支持"
-                            tiltEnabled -> "📱 重力感应：开"
-                            else -> "👆 触控模式"
+                            !hasAccelerometer -> strings.tiltUnsupported
+                            tiltEnabled -> strings.tiltOn
+                            else -> strings.touchMode
                         },
                         active = tiltEnabled,
                         enabled = hasAccelerometer,
@@ -819,7 +871,7 @@ private fun StartMenuOverlay(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Button(
                     onClick = onStartClick,
                     shape = RoundedCornerShape(16.dp),
@@ -832,19 +884,15 @@ private fun StartMenuOverlay(
                         .height(50.dp)
                 ) {
                     Text(
-                        text = "开始驾驶",
+                        text = strings.startButton,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(9.dp))
                 Text(
-                    text = if (tiltEnabled) {
-                        "已开启重力感应：左右倾斜手机即可丝滑换道"
-                    } else {
-                        "点击左/右半屏或滑动换道 · 吃磁铁吸金币 · 躲避变道警车"
-                    },
+                    text = if (tiltEnabled) strings.hintTiltActive else strings.hintTouchActive,
                     color = Color(0xFF90A4AE),
                     fontSize = 11.sp,
                     textAlign = TextAlign.Center,
@@ -888,9 +936,11 @@ private fun SettingTogglePill(
 
 @Composable
 private fun PauseOverlay(
+    strings: GameStrings,
     soundEnabled: Boolean,
     tiltEnabled: Boolean,
     hasAccelerometer: Boolean,
+    onToggleLanguage: () -> Unit,
     onToggleSound: () -> Unit,
     onToggleTilt: () -> Unit,
     onResume: () -> Unit,
@@ -915,7 +965,7 @@ private fun PauseOverlay(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "游戏暂停",
+                    text = strings.pauseTitle,
                     color = Color.White,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold
@@ -925,20 +975,27 @@ private fun PauseOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SettingTogglePill(
-                        label = if (soundEnabled) "🔊 音效：开" else "🔇 音效：关",
+                        label = if (soundEnabled) strings.soundOn else strings.soundOff,
                         active = soundEnabled,
                         enabled = true,
                         onClick = onToggleSound,
                         modifier = Modifier.weight(1f)
                     )
                     SettingTogglePill(
-                        label = if (tiltEnabled) "📱 重力：开" else "👆 触控模式",
+                        label = if (tiltEnabled) strings.tiltOnShort else strings.touchMode,
                         active = tiltEnabled,
                         enabled = hasAccelerometer,
                         onClick = onToggleTilt,
                         modifier = Modifier.weight(1f)
                     )
                 }
+                SettingTogglePill(
+                    label = strings.languageToggle,
+                    active = false,
+                    enabled = true,
+                    onClick = onToggleLanguage,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(modifier = Modifier.height(2.dp))
                 Button(
                     onClick = onResume,
@@ -948,7 +1005,7 @@ private fun PauseOverlay(
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Text("继续驾驶", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(strings.resumeButton, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = onRestart,
@@ -957,7 +1014,7 @@ private fun PauseOverlay(
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Text("重新开始", color = Color.White, fontSize = 15.sp)
+                    Text(strings.restartButton, color = Color.White, fontSize = 15.sp)
                 }
                 OutlinedButton(
                     onClick = onMenu,
@@ -966,7 +1023,7 @@ private fun PauseOverlay(
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Text("返回主菜单", color = Color(0xFFB0BEC5), fontSize = 15.sp)
+                    Text(strings.backToMenuButton, color = Color(0xFFB0BEC5), fontSize = 15.sp)
                 }
             }
         }
@@ -975,6 +1032,7 @@ private fun PauseOverlay(
 
 @Composable
 private fun GameOverOverlay(
+    strings: GameStrings,
     score: Int,
     bestScore: Int,
     isNewRecord: Boolean,
@@ -1002,7 +1060,7 @@ private fun GameOverOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "发生碰撞!",
+                    text = strings.gameOverTitle,
                     color = Color(0xFFFF5252),
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Black
@@ -1015,7 +1073,7 @@ private fun GameOverOverlay(
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(
-                            text = "🎉 刷新最高纪录!",
+                            text = strings.newRecordBadge,
                             color = Color(0xFFFFD54F),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -1032,7 +1090,7 @@ private fun GameOverOverlay(
                     fontWeight = FontWeight.Black
                 )
                 Text(
-                    text = "本局得分 · 最高 $bestScore",
+                    text = strings.roundScoreSubtitle(bestScore),
                     color = Color(0xFFB0BEC5),
                     fontSize = 13.sp
                 )
@@ -1043,19 +1101,19 @@ private fun GameOverOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StatCard(
-                        label = "收集金币",
+                        label = strings.statCoins,
                         value = "$coins",
                         accent = Color(0xFFFFD54F),
                         modifier = Modifier.weight(1f)
                     )
                     StatCard(
-                        label = "极限超车",
+                        label = strings.statNearMiss,
                         value = "$nearMissCount",
                         accent = Color(0xFF40C4FF),
                         modifier = Modifier.weight(1f)
                     )
                     StatCard(
-                        label = "甩开警车",
+                        label = strings.statPoliceEvaded,
                         value = "$policeEvadedCount",
                         accent = Color(0xFF82B1FF),
                         modifier = Modifier.weight(1f)
@@ -1075,7 +1133,7 @@ private fun GameOverOverlay(
                         .height(52.dp)
                 ) {
                     Text(
-                        text = "再来一局",
+                        text = strings.playAgainButton,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -1089,7 +1147,7 @@ private fun GameOverOverlay(
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Text("更换赛车 / 主菜单", color = Color(0xFFCFD8DC), fontSize = 15.sp)
+                    Text(strings.menuAndSkinsButton, color = Color(0xFFCFD8DC), fontSize = 15.sp)
                 }
             }
         }
@@ -1135,9 +1193,35 @@ private fun DrivingGameStartPreview() {
     MyApplicationTheme {
         DrivingGameContent(
             engine = engine,
+            language = GameLanguage.ZH,
             soundEnabled = true,
             tiltEnabled = false,
             hasAccelerometer = true,
+            onToggleLanguage = {},
+            onToggleSound = {},
+            onToggleTilt = {},
+            onSelectWeather = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+private fun DrivingGameStartEnglishPreview() {
+    val engine = remember {
+        DrivingGameEngine(
+            initialBestScore = 2460,
+            initialWeatherPreference = WeatherPreference.NIGHT
+        )
+    }
+    MyApplicationTheme {
+        DrivingGameContent(
+            engine = engine,
+            language = GameLanguage.EN,
+            soundEnabled = true,
+            tiltEnabled = true,
+            hasAccelerometer = true,
+            onToggleLanguage = {},
             onToggleSound = {},
             onToggleTilt = {},
             onSelectWeather = {}
@@ -1172,36 +1256,11 @@ private fun DrivingGameNightPolicePreview() {
     MyApplicationTheme {
         DrivingGameContent(
             engine = engine,
+            language = GameLanguage.EN,
             soundEnabled = true,
             tiltEnabled = true,
             hasAccelerometer = true,
-            onToggleSound = {},
-            onToggleTilt = {},
-            onSelectWeather = {}
-        )
-    }
-}
-
-@Preview(showBackground = true, widthDp = 390, heightDp = 844)
-@Composable
-private fun DrivingGameRainPreview() {
-    val engine = remember {
-        DrivingGameEngine(
-            initialBestScore = 2460,
-            initialWeatherPreference = WeatherPreference.RAIN
-        ).apply {
-            startNewGame()
-            trafficCars.add(TrafficCar(100, lane = 0, y = 0.28f, type = TrafficType.TRUCK))
-            trafficCars.add(TrafficCar(101, lane = 3, y = 0.46f, type = TrafficType.SPORT))
-            pickups.add(PickupItem(200, lane = 2, y = 0.36f, type = PickupType.NITRO))
-        }
-    }
-    MyApplicationTheme {
-        DrivingGameContent(
-            engine = engine,
-            soundEnabled = true,
-            tiltEnabled = false,
-            hasAccelerometer = true,
+            onToggleLanguage = {},
             onToggleSound = {},
             onToggleTilt = {},
             onSelectWeather = {}

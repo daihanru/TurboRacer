@@ -49,7 +49,7 @@ class DrivingGameEngine(
         private set
     var policeAlertRemaining by mutableFloatStateOf(0f)
         private set
-    var weatherBannerText by mutableStateOf<String?>(null)
+    var weatherBannerMode by mutableStateOf<WeatherMode?>(null)
         private set
     var selectedSkinIndex by mutableIntStateOf(0)
         private set
@@ -148,7 +148,7 @@ class DrivingGameEngine(
         nitroSecondsLeft = 0f
         magnetSecondsLeft = 0f
         policeAlertRemaining = 0f
-        weatherBannerText = null
+        weatherBannerMode = null
         weatherBannerTimer = 0f
         screenShakeRemaining = 0f
         invulnerableRemaining = 0f
@@ -192,7 +192,7 @@ class DrivingGameEngine(
         nitroSecondsLeft = 0f
         magnetSecondsLeft = 0f
         policeAlertRemaining = 0f
-        weatherBannerText = null
+        weatherBannerMode = null
         screenShakeRemaining = 0f
         invulnerableRemaining = 0f
         lightningFlashAlpha = 0f
@@ -301,7 +301,7 @@ class DrivingGameEngine(
         if (weatherBannerTimer > 0f) {
             weatherBannerTimer = (weatherBannerTimer - dt).coerceAtLeast(0f)
             if (weatherBannerTimer == 0f) {
-                weatherBannerText = null
+                weatherBannerMode = null
             }
         }
 
@@ -315,11 +315,7 @@ class DrivingGameEngine(
                     WeatherMode.NIGHT -> WeatherMode.RAIN
                     WeatherMode.RAIN -> WeatherMode.DAY
                 }
-                weatherBannerText = when (activeWeather) {
-                    WeatherMode.DAY -> "☀ 天气放晴"
-                    WeatherMode.NIGHT -> "🌙 进入黑夜模式"
-                    WeatherMode.RAIN -> "🌧 暴雨来袭"
-                }
+                weatherBannerMode = activeWeather
                 weatherBannerTimer = 2.8f
             }
         }
@@ -676,7 +672,7 @@ class DrivingGameEngine(
                 if (isNitroActive) {
                     bonusScore += 100
                     spawnBurstParticles(car.lanePos, car.y, Color(0xFF00E5FF), count = 14)
-                    addFloatingFeedback("+100 氮气撞飞!", car.lanePos, car.y, Color(0xFF40C4FF))
+                    addFloatingFeedback(FeedbackKind.NITRO_SMASH, car.lanePos, car.y, Color(0xFF40C4FF))
                     onGameEvent(GameHapticEvent.NEAR_MISS)
                     iter.remove()
                     continue
@@ -687,7 +683,7 @@ class DrivingGameEngine(
                     invulnerableRemaining = 1.2f
                     screenShakeRemaining = 0.24f
                     spawnBurstParticles(playerLanePos, playerY, Color(0xFF26C6DA), count = 18)
-                    addFloatingFeedback("护盾抵挡!", playerLanePos, playerY - 0.08f, Color(0xFF80DEEA))
+                    addFloatingFeedback(FeedbackKind.SHIELD_SAVED, playerLanePos, playerY - 0.08f, Color(0xFF80DEEA))
                     onGameEvent(GameHapticEvent.SHIELD_BREAK)
                     iter.remove()
                     continue
@@ -702,7 +698,7 @@ class DrivingGameEngine(
                 car.policeEvadedAwarded = true
                 policeEvadedCount++
                 bonusScore += 120
-                addFloatingFeedback("+120 甩开警车!", playerLanePos, playerY - 0.09f, Color(0xFF82B1FF))
+                addFloatingFeedback(FeedbackKind.POLICE_EVADED, playerLanePos, playerY - 0.09f, Color(0xFF82B1FF))
                 onGameEvent(GameHapticEvent.NEAR_MISS)
             } else if (!car.nearMissAwarded && car.y > playerY + 0.03f) {
                 car.nearMissAwarded = true
@@ -710,7 +706,7 @@ class DrivingGameEngine(
                 if (adjacent && (timeSinceLastLaneChange < 0.85f || speedKmh >= 135)) {
                     nearMissCount++
                     bonusScore += 50
-                    addFloatingFeedback("+50 极限超车!", playerLanePos, playerY - 0.09f, Color(0xFFFFD54F))
+                    addFloatingFeedback(FeedbackKind.NEAR_MISS, playerLanePos, playerY - 0.09f, Color(0xFFFFD54F))
                     onGameEvent(GameHapticEvent.NEAR_MISS)
                 }
             }
@@ -783,28 +779,28 @@ class DrivingGameEngine(
                         coins++
                         bonusScore += 20
                         spawnBurstParticles(item.lanePos, item.y, Color(0xFFFFD54F), count = 7)
-                        addFloatingFeedback("+20", item.lanePos, item.y - 0.04f, Color(0xFFFFE082))
+                        addFloatingFeedback(FeedbackKind.COIN, item.lanePos, item.y - 0.04f, Color(0xFFFFE082))
                         onGameEvent(GameHapticEvent.COIN)
                     }
                     PickupType.SHIELD -> {
                         hasShield = true
                         bonusScore += 30
                         spawnBurstParticles(item.lanePos, item.y, Color(0xFF26C6DA), count = 12)
-                        addFloatingFeedback("护盾激活!", playerLanePos, playerY - 0.08f, Color(0xFF80DEEA))
+                        addFloatingFeedback(FeedbackKind.SHIELD_ON, playerLanePos, playerY - 0.08f, Color(0xFF80DEEA))
                         onGameEvent(GameHapticEvent.POWERUP)
                     }
                     PickupType.NITRO -> {
                         nitroSecondsLeft = 3.6f
                         bonusScore += 40
                         spawnBurstParticles(item.lanePos, item.y, Color(0xFFFF7043), count = 14)
-                        addFloatingFeedback("氮气加速!", playerLanePos, playerY - 0.08f, Color(0xFFFFAB40))
+                        addFloatingFeedback(FeedbackKind.NITRO_ON, playerLanePos, playerY - 0.08f, Color(0xFFFFAB40))
                         onGameEvent(GameHapticEvent.POWERUP)
                     }
                     PickupType.MAGNET -> {
                         magnetSecondsLeft = 6.5f
                         bonusScore += 30
                         spawnBurstParticles(item.lanePos, item.y, Color(0xFFE040FB), count = 14)
-                        addFloatingFeedback("金币磁铁!", playerLanePos, playerY - 0.08f, Color(0xFFEA80FC))
+                        addFloatingFeedback(FeedbackKind.MAGNET_ON, playerLanePos, playerY - 0.08f, Color(0xFFEA80FC))
                         onGameEvent(GameHapticEvent.POWERUP)
                     }
                 }
@@ -876,7 +872,7 @@ class DrivingGameEngine(
         }
     }
 
-    private fun addFloatingFeedback(text: String, lanePos: Float, y: Float, color: Color) {
+    private fun addFloatingFeedback(kind: FeedbackKind, lanePos: Float, y: Float, color: Color) {
         val updated = floatingFeedbacks.toMutableList()
         if (updated.size >= 6) {
             updated.removeAt(0)
@@ -884,7 +880,7 @@ class DrivingGameEngine(
         updated.add(
             FloatingFeedback(
                 id = nextEntityId++,
-                text = text,
+                kind = kind,
                 lanePos = lanePos,
                 yNormalized = y,
                 color = color,
