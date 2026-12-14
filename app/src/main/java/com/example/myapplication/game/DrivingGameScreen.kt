@@ -700,17 +700,17 @@ private fun StartMenuOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "极速车道",
+                    text = "TURBO RACER",
                     color = Color.White,
-                    fontSize = 31.sp,
+                    fontSize = 30.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 2.sp
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "警车拦截 · 磁铁护盾 · 动态天气",
+                    text = "极速赛车 · 警车拦截 · 磁铁护盾 · 动态天气",
                     color = Color(0xFFB0BEC5),
-                    fontSize = 13.sp
+                    fontSize = 12.sp
                 )
 
                 if (bestScore > 0) {
