@@ -1,7 +1,5 @@
 package com.example.myapplication.game
 
-import java.util.Locale
-
 enum class GameLanguage {
     ZH,
     EN;
@@ -9,13 +7,7 @@ enum class GameLanguage {
     fun toggled(): GameLanguage = if (this == ZH) EN else ZH
 }
 
-fun defaultGameLanguage(): GameLanguage {
-    return if (Locale.getDefault().language.equals("zh", ignoreCase = true)) {
-        GameLanguage.ZH
-    } else {
-        GameLanguage.EN
-    }
-}
+fun defaultGameLanguage(): GameLanguage = GameLanguage.EN
 
 enum class FeedbackKind {
     COIN,
